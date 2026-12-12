@@ -45,12 +45,26 @@ export function createApp(board, { demo = false, interval = 1000, reply = null }
     for (const response of clients) response.write(event);
   };
 
-  const server = createServer(async (request, response) => {
+  const server = createServer((request, response) => {
+    answer(request, response).catch((error) => {
+      // 形の崩れた要求などで、サーバーごと止まらないようにする。
+      if (error.code !== 'ERR_INVALID_URL') console.error(error);
+      if (!response.headersSent) response.writeHead(error.code === 'ERR_INVALID_URL' ? 400 : 500);
+      response.end();
+    });
+  });
+
+  async function answer(request, response) {
     for (const [name, value] of Object.entries(HEADERS)) response.setHeader(name, value);
     // DNS リバインディング対策: 自分宛ての Host だけを受ける。
     const host = (request.headers.host ?? '').replace(/:\d+$/, '');
     if (host !== 'localhost' && host !== HOST) return response.writeHead(403).end();
     const { pathname } = new URL(request.url, `http://${HOST}`);
+    // localhost は IPv6 の ::1 にもつながり、そちらは別のプログラムが待ち受けられる。合言葉を預ける画面は 127.0.0.1 だけで開く。
+    if (host === 'localhost') {
+      const port = /:\d+$/.exec(request.headers.host)?.[0] ?? '';
+      return pathname === '/' ? response.writeHead(302, { Location: `http://${HOST}${port}/` }).end() : response.writeHead(403).end();
+    }
     if (reply && (pathname === '/api/screen' || pathname === '/api/send')) {
       const [status, body] = await reply.handle(request, pathname).then((result) => [200, result], (error) => {
         if (!error.status) console.error(error);
@@ -81,7 +95,7 @@ export function createApp(board, { demo = false, interval = 1000, reply = null }
     if (!FILES.has(name)) return response.writeHead(404).end();
     const body = await readFile(join(PUBLIC, name));
     return response.writeHead(200, { 'Content-Type': `${TYPES[extname(name)]}; charset=utf-8` }).end(body);
-  });
+  }
   return server;
 }
 
@@ -94,6 +108,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const logDir = demo ? board.stepsDir : stateDir();
   const reply = new Reply({ board, terminal: board.terminal, key: demo ? 'demo' : loadKey(logDir), logDir });
   createApp(board, { demo, reply }).listen(port, HOST, () => {
-    console.log(`http://localhost:${port}${demo ? '（見本データ）' : ''}`);
+    console.log(`http://${HOST}:${port}${demo ? '（見本データ）' : ''}`);
   });
 }

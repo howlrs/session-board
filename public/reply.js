@@ -80,7 +80,8 @@ export function makeReplies(el, { demo }) {
       const many = choices.items.some((item) => item.checked !== null);
       ask.replaceChildren(
         ...[plan && el('div', { class: 'plan-text', tabindex: 0, text: plan }),
-          choices.context && el('p', { class: 'context', text: choices.context })].filter(Boolean),
+          choices.cut && el('p', { class: 'note bad', text: '端末の画面に入りきらず、上の部分が見えていません。端末で全体を確かめてから答えてください。' }),
+          !plan && choices.context && el('p', { class: 'context', text: choices.context })].filter(Boolean),
         el('p', { class: 'question', text: choices.question }),
         el('div', { class: many ? 'options many' : 'options', role: 'group', 'aria-label': choices.question }, ...choices.items.map((item, i) => {
           const button = el('button', {
