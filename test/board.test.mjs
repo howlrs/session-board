@@ -112,6 +112,14 @@ test('状態: 質問と確認待ちが最優先。知らない状態は長さで
   assert.equal(stateOf({ ...base, status: undefined, quietFor: 3 * 3600e3 }), 'quiet');
 });
 
+test('claude -p の 1 回きりの実行は、一覧にも返答の宛先にも出さない', () => {
+  const board = sampleBoard(NOW);
+  const file = join(board.claudeDir, 'sessions', '1001.json');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), entrypoint: 'sdk-cli' }));
+  assert.equal(board.read(NOW).sessions.length, 6);
+  assert.equal(board.find('sample-session-1'), null);
+});
+
 test('終わった工程は、次の依頼が来たら出さない', () => {
   const board = sampleBoard(NOW);
   const id = 'sample-session-1';
@@ -219,7 +227,7 @@ test('使用量: 終わったセッションと sub-agent も今日の分に入�
   write('closed.jsonl', [owner(ACCOUNTS.second), turn('c1', 0, used(100, 0, 0, 0))]);
   write('old.jsonl', [owner(ACCOUNTS.main), turn('x1', -DAY, used(5000, 0, 0, 0))], NOW - DAY);
 
-  const { accounts, sessions } = new Usage({ claudeDir, accountFile: join(root, '.claude.json'), stateDir: root }).read(NOW, new Set(['open']));
+  const { accounts, sessions } = new Usage({ claudeDir, accountFile: join(root, '.claude.json'), limits: { read: () => ({ limits: [], error: null }) } }).read(NOW, new Set(['open']));
   const open = sessions.get('open');
   assert.equal(open.today.output, 11);
   assert.equal(open.total.output, 1011);

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseChoices } from '../lib/choices.mjs';
-import { AgyLimits, claudeLimits, saveClaudeLimits } from '../lib/limits.mjs';
+import { Limits, parseAgyUsage, parseClaudeUsage } from '../lib/limits.mjs';
 import { Others } from '../lib/others.mjs';
 import { Reply, loadKey } from '../lib/reply.mjs';
 import { sampleBoard } from '../lib/sample.mjs';
@@ -131,18 +131,34 @@ test('端末: 選択肢が出ている間の文章は、自由記入の欄がな
   await assert.rejects(terminal.send(entry, { choose: 9, seen }), /いまの画面にありません/);
 });
 
-test('Claude の残り枠: 待機中のセッションが持つ古い値で上書きしない', () => {
-  const dir = temp();
-  const week = (used, resets) => ({ seven_day: { used_percentage: used, resets_at: resets } });
-  const later = NOW / 1000 + 1000;
-  saveClaudeLimits(dir, 'a', week(70, later), NOW);
-  saveClaudeLimits(dir, 'a', week(60, later), NOW + 1);
-  saveClaudeLimits(dir, 'b', week(5, later), NOW);
-  assert.deepEqual(claudeLimits(dir, 'a', NOW).map(({ name, used }) => [name, used]), [['週の枠', 70]]);
-  assert.equal(claudeLimits(dir, 'a', NOW + 2_000_000)[0].used, 0);
-  saveClaudeLimits(dir, 'a', week(1, later + 10_000), NOW + 2);
-  assert.equal(claudeLimits(dir, 'a', NOW)[0].used, 1);
-  assert.deepEqual(readdirSync(dir), ['claude-limits.json']);
+test('Claude の残り枠: 公式コマンドの答えから、全体と Fable と 5 時間枠を読む', async (t) => {
+  const now = new Date(2026, 11, 12, 21, 0).getTime();
+  const answer = `You are currently using your subscription
+
+Current session: 12% used · resets 1:20am (Asia/Tokyo)
+Current week (all models): 71% used · day 5 of 7 · resets Dec 15, 10am (Asia/Tokyo)
+Current week (Fable): 69% used · resets Jan 2, 10:30pm (Asia/Tokyo)
+
+  79%  Start fresh when you switch tasks`;
+  assert.deepEqual(parseClaudeUsage(answer, now).map(({ name, used, resetsAt }) => [name, used, resetsAt]), [
+    ['5時間枠', 12, new Date(2026, 11, 13, 1, 20).getTime()],
+    ['週の枠（全体）', 71, new Date(2026, 11, 15, 10).getTime()],
+    ['週の枠（Fable）', 69, new Date(2027, 0, 2, 22, 30).getTime()],
+  ]);
+  assert.throws(() => parseClaudeUsage('Not logged in', now));
+
+  t.mock.method(console, 'error', () => {});
+  let asked = 0;
+  const limits = new Limits('x', async () => { asked += 1; if (asked === 2) throw new Error('x'); return answer; }, parseClaudeUsage);
+  limits.read(0);
+  limits.read(1000);
+  await limits.pending;
+  assert.equal(limits.read(2000).limits.length, 3);
+  limits.read(5 * 60_000);
+  await limits.pending;
+  assert.equal(asked, 2);
+  // 失敗しても、前の値は残したまま知らせる。
+  assert.deepEqual([limits.read(5 * 60_000 + 1).error, limits.limits.length], ['残り枠を読めませんでした', 3]);
 });
 
 test('Codex と agy: 今日の使用量と残り枠を、手元の記録と公式コマンドの答えから出す', async () => {
@@ -162,10 +178,10 @@ test('Codex と agy: 今日の使用量と残り枠を、手元の記録と公�
   put('.gemini/antigravity-cli/brain/x/.system_generated/logs/transcript.jsonl', [{ step_index: 0, type: 'USER_INPUT' }, step, step]);
   const answer = { command: { data: { groups: [{ name: 'Claude and GPT models', buckets: [{ window: 'weekly', remaining_fraction: 0.25, reset_time: new Date(resets * 1000).toISOString() }] }] } } };
 
-  const agyLimits = new AgyLimits(async () => JSON.stringify(answer));
-  const others = new Others({ home, agyLimits });
+  const limits = new Limits('agy', async () => JSON.stringify(answer), parseAgyUsage);
+  const others = new Others({ home, limits });
   others.read(Date.now());
-  await agyLimits.pending;
+  await limits.pending;
   const [codex, agy] = others.read(Date.now() + 10_000);
   assert.deepEqual(codex.today, { output: 12, input: 24, cacheRead: 96 });
   assert.deepEqual([codex.plan, ...codex.limits.map(({ name, used }) => `${name} ${used}`)], ['plus', '5時間枠 0', '週の枠 44']);
