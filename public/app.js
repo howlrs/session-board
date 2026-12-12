@@ -1,0 +1,249 @@
+const $ = (id) => document.getElementById(id);
+const PHASES = ['look', 'make', 'check', 'ship'];
+const PHASE_NAME = { look: '調べる', make: '作る', check: '確かめる', ship: '仕上げる' };
+const GROUPS = [
+  { key: 'yours', name: 'あなたの番', states: ['blocked', 'yours'] },
+  { key: 'working', name: '作業中', states: ['working', 'background'] },
+  { key: 'quiet', name: 'しばらく動きなし', states: ['quiet'] },
+];
+const STATE_NAME = {
+  blocked: '返事待ち', yours: '応答済み', working: '作業中', background: '裏で実行中', quiet: '待機',
+};
+const STALE_AFTER = 6000; // サーバーは 1 秒ごとに知らせる。これより空いたら止まったとみなす
+
+let board = null;
+let heardAt = 0;
+const opened = new Set(decodeURIComponent(location.hash.slice(1)).split(',').filter(Boolean));
+
+/** 要素を作る。文字は必ず textContent で入れる（ログの中身を HTML として扱わない）。 */
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'text') node.textContent = value;
+    else if (key === 'class') node.className = value;
+    else node.setAttribute(key, value === true ? '' : value);
+  }
+  node.append(...children.filter(Boolean));
+  return node;
+}
+
+const svgEl = (tag, attributes) => {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+  return node;
+};
+
+function span(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  if (seconds < 60) return `${seconds}秒`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}分`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}時間${minutes % 60}分`;
+  return `${Math.floor(hours / 24)}日`;
+}
+
+/** 経過時間。1 秒ごとに clock() が書き直す。 */
+const elapsed = (since, after = '') => el('span', { class: 'time', 'data-since': since, 'data-after': after });
+function clock() {
+  for (const node of document.querySelectorAll('[data-since]')) {
+    const text = span(Date.now() - Number(node.dataset.since)) + node.dataset.after;
+    if (node.textContent !== text) node.textContent = text;
+  }
+  const silent = Date.now() - heardAt;
+  const stale = heardAt > 0 && silent > STALE_AFTER;
+  document.body.classList.toggle('stale', stale);
+  const text = !heardAt ? '接続しています' : stale ? `更新が${span(silent)}止まっています。表示は古い内容です` : '1秒ごとに更新';
+  if ($('link').textContent !== text) $('link').textContent = text;
+}
+
+// Markdown の印だけ落として、ふつうの文として読めるようにする。
+const plain = (text) => text
+  .replace(/```[\s\S]*?(```|$)/g, ' ')
+  .replace(/^\s*\|.*$/gm, '')
+  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+  .replace(/^\s*(#{1,6}|[-*]|\d+\.)\s+/gm, '')
+  .replace(/\*\*|`/g, '')
+  .replace(/\s*\n+\s*/g, ' ')
+  .trim();
+
+/** 操作の並び。縦の段が工程、横が依頼の始めから今まで。 */
+function trail(session) {
+  const cells = 48;
+  const svg = svgEl('svg', { viewBox: `0 0 ${cells * 5} 24`, class: 'trail', role: 'img', 'aria-label':
+    `操作の内訳の推定。${PHASES.map((phase) => `${PHASE_NAME[phase]}${session.phaseCount[phase]}`).join('、')}` });
+  PHASES.forEach((_, lane) => svg.append(svgEl('line', { x1: 0, x2: cells * 5, y1: lane * 6 + 3, y2: lane * 6 + 3, class: 'lane' })));
+  session.trail.forEach((lane, i) => {
+    const latest = i === session.trail.length - 1 && session.state === 'working';
+    svg.append(svgEl('rect', { x: i * 5, y: lane * 6 + 1, width: 4, height: 4, class: latest ? 'mark latest' : 'mark' }));
+  });
+  return svg;
+}
+
+function progress(session) {
+  const { steps, recap } = session;
+  const cell = el('td', { class: 'progress', 'data-label': '進み具合' });
+  if (steps) {
+    const total = steps.steps.length;
+    const done = steps.current === total;
+    cell.append(
+      el('p', { class: 'step' },
+        el('span', { class: 'fraction', text: `${done ? total : steps.current + 1}/${total}` }),
+        el('span', { text: done ? 'すべての工程が完了' : steps.steps[steps.current] })),
+      el('div', { class: 'segments', 'aria-hidden': 'true' },
+        ...steps.steps.map((_, i) => el('i', { class: i < steps.current ? 'done' : i === steps.current ? 'current' : '' }))),
+    );
+  }
+  if (session.trail.length) {
+    cell.append(trail(session));
+    cell.append(el('p', { class: 'meta' },
+      el('span', { text: `${steps ? '' : '工程の申告なし。'}直近は${PHASE_NAME[session.phase]}操作が中心（推定）、計${session.opCount}回` })));
+  } else if (!steps) {
+    cell.append(el('p', { class: 'meta', text: session.request ? 'まだ操作はありません' : 'まだ依頼がありません' }));
+  }
+  if (recap && session.state !== 'working') cell.append(el('p', { class: 'recap', text: plain(recap.text) }));
+  return cell;
+}
+
+function now(session) {
+  const { state, running, helpers, question } = session;
+  const say = session.says.at(-1);
+  const cell = el('td', { class: 'now', 'data-label': 'いま' });
+  const unit = state === 'working' || state === 'background' ? '' : '前から';
+  cell.append(el('p', { class: 'state' }, el('span', { class: 'chip', text: session.request ? STATE_NAME[state] : '依頼前' }), elapsed(session.since, unit)));
+  if (state === 'blocked') {
+    cell.append(el('p', { class: 'say', text: question ?? '端末で確認を求めています' }));
+  } else if (say) {
+    cell.append(el('p', { class: 'say', text: plain(say.text) }));
+  }
+  const op = running.at(-1);
+  if (op && state === 'working') cell.append(el('p', { class: 'op' }, el('span', { class: 'label', text: op.label }), elapsed(op.at)));
+  if (helpers.length) cell.append(el('p', { class: 'op' }, el('span', { class: 'label', text: `sub-agent ${helpers.length}件: ${helpers.join('、')}` })));
+  return cell;
+}
+
+function what(session) {
+  const isOpen = opened.has(session.sessionId);
+  return el('th', { class: 'what', scope: 'row' },
+    el('button', { type: 'button', class: 'title', 'data-toggle': session.sessionId, 'aria-expanded': String(isOpen), text: session.title }),
+    el('p', { class: 'place', text: session.place }),
+    session.request && el('p', { class: 'request', text: `依頼「${plain(session.request.text)}」` }),
+  );
+}
+
+function detail(session) {
+  const { request, steps, recap, says, recentOps, link } = session;
+  const part = (name, ...children) => el('section', {}, el('h3', { text: name }), ...children);
+  const cell = el('td', { colspan: 3 }, el('div', { class: 'parts' },
+    request && part('直近の依頼', el('p', { class: 'full', text: request.text }), el('p', { class: 'meta' }, elapsed(request.at, '前'))),
+    steps && part('申告された工程',
+      el('ol', { class: 'plan' }, ...steps.steps.map((step, i) => el('li', {
+        class: i < steps.current ? 'done' : i === steps.current ? 'current' : '',
+        text: `${step}${i < steps.current ? '（済み）' : i === steps.current ? '（いま）' : ''}`,
+      }))), el('p', { class: 'meta' }, elapsed(steps.updatedAt, '前に更新'))),
+    says.length > 0 && part('経過（新しい順）', el('ol', { class: 'says full' }, ...says.toReversed().map((say) =>
+      el('li', {}, elapsed(say.at, '前'), el('p', { class: 'words', text: say.text }))))),
+    recap && part('離席時の要約', el('p', { class: 'full', text: recap.text }), el('p', { class: 'meta' }, elapsed(recap.at, '前'))),
+    recentOps.length > 0 && part('直近の操作', el('ol', { class: 'ops' }, ...recentOps.toReversed().map((op) => el('li', {},
+      el('span', { class: 'label', text: op.label }),
+      el('span', { class: 'meta', text: op.phase ? PHASE_NAME[op.phase] : '分類なし' }),
+      op.endedAt ? el('span', { class: 'time', text: span(op.endedAt - op.at) }) : elapsed(op.at, ' 実行中'))))),
+    link && part('操作する', el('a', { href: link, target: '_blank', rel: 'noreferrer', text: 'claude.ai でこのセッションを開く' })),
+  ));
+  return el('tr', { class: 'detail' }, cell);
+}
+
+const drawn = new Map(); // sessionId ごとに、描いた時の内容と行
+
+/** 中身が変わった行だけ描き直す。読んでいる途中の詳細を毎秒作り直さないため。 */
+function nodesOf(session) {
+  const old = drawn.get(session.sessionId);
+  const isOpen = opened.has(session.sessionId);
+  const key = JSON.stringify(session) + isOpen;
+  if (old?.key === key) return old.nodes;
+  const nodes = [el('tr', { class: `row ${session.state}` }, what(session), progress(session), now(session))];
+  if (isOpen) nodes.push(detail(session));
+  const scrolled = [...(old?.nodes[1]?.querySelectorAll('.full') ?? [])].map((part) => part.scrollTop);
+  requestAnimationFrame(() => {
+    nodes[1]?.querySelectorAll('.full').forEach((part, i) => { part.scrollTop = scrolled[i] ?? 0; });
+  });
+  drawn.set(session.sessionId, { key, nodes });
+  return nodes;
+}
+
+const bodyOf = (group) => $(`group-${group.key}`)
+  ?? $('board').appendChild(el('tbody', { id: `group-${group.key}`, class: group.key }));
+
+function headOf(group, count) {
+  const text = `${group.name} ${count}`;
+  const head = bodyOf(group).querySelector('.group');
+  if (head?.textContent === text) return head;
+  return el('tr', { class: 'group' }, el('th', { colspan: 3, scope: 'rowgroup', text }));
+}
+
+/** 子を nodes と同じ並びにする。すでに正しい位置にある要素は動かさない。 */
+function place(parent, nodes) {
+  const keep = new Set(nodes);
+  for (const child of [...parent.children]) if (!keep.has(child)) parent.removeChild(child);
+  nodes.forEach((node, i) => {
+    if (parent.children[i] !== node) parent.insertBefore(node, parent.children[i] ?? null);
+  });
+}
+
+function render() {
+  const { sessions = [], error, demo } = board;
+  const table = $('board');
+  $('sample').hidden = !demo;
+  $('notice').hidden = !(error || sessions.length === 0);
+  table.hidden = !$('notice').hidden;
+  if (!$('notice').hidden) {
+    $('notice-title').textContent = error ? '読み取りに失敗しました' : '開いているセッションはありません';
+    $('notice-body').textContent = error
+      ? `${error}。~/.claude/sessions を読めるか確かめてください。1秒ごとに読み直しています。`
+      : '端末で claude を起動すると、ここに並びます。';
+    $('counts').replaceChildren();
+    document.title = 'セッション一覧';
+    return;
+  }
+
+  const focused = document.activeElement?.dataset?.toggle;
+  const counts = [];
+  $('loading')?.remove();
+  for (const group of GROUPS) {
+    const rows = sessions.filter((session) => group.states.includes(session.state)).sort((a, b) =>
+      // 返事待ちを先頭に。あとは、あなたの番は新しい順、作業中は始まった順で、むやみに入れ替えない。
+      (b.state === 'blocked') - (a.state === 'blocked') || (group.key === 'working' ? a.pid - b.pid : b.since - a.since));
+    if (rows.length) counts.push(el('span', { class: group.key }, `${group.name} `, el('b', { text: rows.length })));
+    place(bodyOf(group), rows.length ? [headOf(group, rows.length), ...rows.flatMap(nodesOf)] : []);
+  }
+  const ids = new Set(sessions.map((session) => session.sessionId));
+  for (const id of drawn.keys()) if (!ids.has(id)) drawn.delete(id);
+  table.setAttribute('aria-busy', 'false');
+  $('counts').replaceChildren(...counts);
+  const yours = sessions.filter((session) => GROUPS[0].states.includes(session.state)).length;
+  document.title = yours ? `(${yours}) セッション一覧` : 'セッション一覧';
+  // 行を描き直すとフォーカスが外れるので、同じセッションの見出しへ戻す。
+  if (focused && document.activeElement?.dataset?.toggle !== focused) {
+    table.querySelector(`[data-toggle="${CSS.escape(focused)}"]`)?.focus();
+  }
+  clock();
+}
+
+$('board').addEventListener('click', (event) => {
+  const id = event.target.closest('[data-toggle]')?.dataset.toggle;
+  if (!id) return;
+  if (!opened.delete(id)) opened.add(id);
+  history.replaceState(null, '', opened.size ? `#${[...opened].join(',')}` : location.pathname);
+  render();
+});
+
+const stream = new EventSource('/api/stream');
+stream.addEventListener('board', (event) => {
+  board = JSON.parse(event.data);
+  heardAt = Date.now();
+  render();
+});
+stream.addEventListener('alive', () => { heardAt = Date.now(); });
+stream.addEventListener('error', () => { if (!heardAt) $('link').textContent = 'サーバーにつながりません。npm start で起動しているか確かめてください'; });
+setInterval(clock, 1000);

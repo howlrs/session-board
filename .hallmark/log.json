@@ -1,0 +1,23 @@
+[
+ {
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "console",
+  "axes": "dark/grotesk-sans/chromatic-amber",
+  "hero": "none",
+  "nav": "top bar, counts only",
+  "footer": "none",
+  "imagery": "none",
+  "photos": [],
+  "entry": "none",
+  "fingerprint": "three-column session table grouped by whose turn it is",
+  "sections": [
+   "session table"
+  ],
+  "signature": "operation trail in four lanes",
+  "waived": [],
+  "prompt": "local board of open Claude Code sessions",
+  "date": "2026-12-12",
+  "mode": "build"
+ }
+]

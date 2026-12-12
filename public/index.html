@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="開いているセッションが何をしていて、どこまで進み、いま何に当たっているかを一覧で読む画面。">
+  <title>セッション一覧</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <h1>セッション一覧</h1>
+    <p class="counts" id="counts"></p>
+    <p class="sample" id="sample" hidden>見本データ</p>
+    <p class="link" id="link" role="status">接続しています</p>
+  </header>
+  <main>
+    <div class="notice" id="notice" hidden>
+      <h2 id="notice-title"></h2>
+      <p id="notice-body"></p>
+    </div>
+    <table id="board" aria-busy="true">
+      <caption class="visually-hidden">開いているセッションの内容、進み具合、いまの作業</caption>
+      <thead>
+        <tr>
+          <th scope="col">何をしているか</th>
+          <th scope="col">
+            進み具合
+            <span class="key">点は操作の並び。上から 調べる、作る、確かめる、仕上げる（コマンドからの推定）</span>
+          </th>
+          <th scope="col">いま</th>
+        </tr>
+      </thead>
+      <tbody class="loading" id="loading">
+        <tr><td><span class="bone"></span><span class="bone short"></span></td><td><span class="bone"></span></td><td><span class="bone"></span><span class="bone short"></span></td></tr>
+        <tr><td><span class="bone"></span><span class="bone short"></span></td><td><span class="bone"></span></td><td><span class="bone"></span><span class="bone short"></span></td></tr>
+        <tr><td><span class="bone"></span><span class="bone short"></span></td><td><span class="bone"></span></td><td><span class="bone"></span><span class="bone short"></span></td></tr>
+      </tbody>
+    </table>
+    <noscript><p class="notice">この画面の更新には JavaScript が要ります。</p></noscript>
+  </main>
+</body>
+</html>
