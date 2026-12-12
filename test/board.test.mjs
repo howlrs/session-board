@@ -219,13 +219,13 @@ test('使用量: 終わったセッションと sub-agent も今日の分に入�
   write('closed.jsonl', [owner(ACCOUNTS.second), turn('c1', 0, used(100, 0, 0, 0))]);
   write('old.jsonl', [owner(ACCOUNTS.main), turn('x1', -DAY, used(5000, 0, 0, 0))], NOW - DAY);
 
-  const { accounts, sessions } = new Usage({ claudeDir, accountFile: join(root, '.claude.json') }).read(NOW, new Set(['open']));
+  const { accounts, sessions } = new Usage({ claudeDir, accountFile: join(root, '.claude.json'), stateDir: root }).read(NOW, new Set(['open']));
   const open = sessions.get('open');
   assert.equal(open.today.output, 11);
   assert.equal(open.total.output, 1011);
   assert.deepEqual(open.models, { 'claude-opus-5-5': 1001, 'claude-haiku-5-5': 10 });
   assert.deepEqual(accounts.map(({ name, plan, live, today }) => [name, plan, live, today.output]), [
-    ['second@example.com', null, 0, 100],
     ['main@example.com', 'Max 20x', 1, 11],
+    ['second@example.com', null, 0, 100],
   ]);
 });

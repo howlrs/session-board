@@ -1,6 +1,9 @@
+import { makeReplies } from './reply.js';
+
 const $ = (id) => document.getElementById(id);
 const PHASES = ['look', 'make', 'check', 'ship'];
 const PHASE_NAME = { look: '調べる', make: '作る', check: '確かめる', ship: '仕上げる' };
+// 上の件数に使うまとまり。並びには使わない。
 const GROUPS = [
   { key: 'yours', name: 'あなたの番', states: ['blocked', 'yours'] },
   { key: 'working', name: '作業中', states: ['working', 'background'] },
@@ -53,7 +56,7 @@ function amount(tokens) {
   return value.toLocaleString('ja-JP', { maximumFractionDigits: value < 100 ? 1 : 0 }) + unit;
 }
 const modelName = (model) => model.replace(/^claude-/, '');
-const modelList = (models) => Object.entries(models).filter(([, output]) => output > 0).sort((a, b) => b[1] - a[1])
+const modelList = (models) => Object.entries(models).filter(([, output]) => output > 0).sort(([a], [b]) => a.localeCompare(b))
   .map(([model, output]) => `${modelName(model)} ${amount(output)}`).join('、');
 
 /** 経過時間。1 秒ごとに clock() が書き直す。 */
@@ -150,10 +153,30 @@ function tokens({ usage }) {
 
 const accountName = (id) => board.accounts.find((account) => account.id === id)?.name;
 
-function accountLine({ name, plan, live, today, models }) {
+const clockTime = (time) => {
+  const date = new Date(time);
+  const at = `${date.getHours()}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return date.toDateString() === new Date().toDateString() ? at : `${date.getMonth() + 1}/${date.getDate()} ${at}`;
+};
+
+/** 残り枠の使用率。9 割を超えたら色を変える。 */
+function limitMeter({ name, used, resetsAt, reset }) {
+  const note = reset ? 'リセット済み' : resetsAt && used > 0 ? `${clockTime(resetsAt)} まで` : '';
+  return el('div', { class: Math.round(used) >= 90 ? 'limit tight' : 'limit' },
+    el('dt', { text: name }),
+    el('dd', {},
+      el('meter', { min: 0, max: 100, value: used, 'aria-label': `${name}の使用率` }),
+      el('span', { class: 'figure', text: `${Math.round(used)}%` }),
+      note && el('span', { class: 'meta', text: note })));
+}
+
+function accountLine({ service, name, plan, live, today, models, limits, error }) {
   const pair = (term, value) => el('div', {}, el('dt', { text: term }), el('dd', { text: value }));
   return el('div', { class: 'account' },
-    el('p', {}, el('b', { text: name }), el('span', { class: 'meta', text: [plan, `${live}セッション`].filter(Boolean).join('、') })),
+    el('p', {}, el('b', { text: name === service ? service : `${service} ${name}` }),
+      el('span', { class: 'meta', text: [plan, live > 0 && `${live}セッション`].filter(Boolean).join('、') })),
+    el('dl', { class: 'limits' }, ...limits.map(limitMeter)),
+    (error || limits.length === 0) && el('p', { class: 'meta', text: error ?? '残り枠の記録はまだありません' }),
     el('dl', {},
       pair('今日の出力', amount(today.output)),
       pair('新しい入力', amount(today.input)),
@@ -164,7 +187,7 @@ function accountLine({ name, plan, live, today, models }) {
 function what(session) {
   const isOpen = opened.has(session.sessionId);
   // アカウントが 1 つだけの時は、上の欄を見れば分かるので行には出さない。
-  const account = board.accounts.length > 1 && session.usage.account && accountName(session.usage.account);
+  const account = board.accounts.filter(({ service }) => service === 'Claude').length > 1 && session.usage.account && accountName(session.usage.account);
   return el('th', { class: 'what', scope: 'row' }, el('div', { class: 'cell' },
     el('button', { type: 'button', class: 'title', 'data-toggle': session.sessionId, 'aria-expanded': String(isOpen), text: session.title }),
     el('p', { class: 'place', text: session.place }),
@@ -197,15 +220,25 @@ function detail(session) {
           ...[sum.output, sum.input, sum.cacheRead].map((value) => el('td', { text: amount(value) })))))),
       el('p', { class: 'meta', text: `出力の内訳: ${modelList(usage.models)}` }),
       el('p', { class: 'meta', text: `アカウント: ${accountName(usage.account) ?? '記録なし'}` })),
-    link && part('操作する', el('a', { href: link, target: '_blank', rel: 'noreferrer', text: 'claude.ai でこのセッションを開く' })),
+    !session.sendable && part('この画面から返答するには', el('p', { text: 'いまの起動のしかたでは送れません。次の形で起動し直すと、ここに返答の欄が出ます。' }),
+      el('code', { text: '~/workspace/mine/session-board/bin/in-board claude --resume' })),
+    link && part('claude.ai で操作する', el('a', { href: link, target: '_blank', rel: 'noreferrer', text: 'このセッションを開く' })),
   ));
   return el('tr', { class: 'detail' }, cell);
 }
 
 const drawn = new Map(); // sessionId ごとに、描いた時の内容と行
+let replies = null;
+
+/** 1 セッション分の行。返答の欄は、書きかけを消さないため描き直さず、同じ要素を使い続ける。 */
+function nodesOf(session) {
+  const [row, detailRow] = rowsOf(session);
+  if (!opened.has(session.sessionId)) return [row];
+  return session.sendable ? [row, replies.rowFor(session), detailRow] : [row, detailRow];
+}
 
 /** 中身が変わった行だけ描き直す。読んでいる途中の詳細を毎秒作り直さないため。 */
-function nodesOf(session) {
+function rowsOf(session) {
   const old = drawn.get(session.sessionId);
   const isOpen = opened.has(session.sessionId);
   const key = JSON.stringify([session, isOpen, board.accounts.map(({ id, name }) => [id, name])]);
@@ -220,15 +253,8 @@ function nodesOf(session) {
   return nodes;
 }
 
-const bodyOf = (group) => $(`group-${group.key}`)
-  ?? $('board').appendChild(el('tbody', { id: `group-${group.key}`, class: group.key }));
-
-function headOf(group, count) {
-  const text = `${group.name} ${count}`;
-  const head = bodyOf(group).querySelector('.group');
-  if (head?.textContent === text) return head;
-  return el('tr', { class: 'group' }, el('th', { colspan: 4, scope: 'rowgroup', text }));
-}
+// 状態が変わっても行が動かないよう、作業ディレクトリ順に固定する。同じ場所では、先に開いたものが上。
+const byPlace = (a, b) => a.place.localeCompare(b.place, 'ja', { numeric: true }) || a.startedAt - b.startedAt || a.pid - b.pid;
 
 /** 子を nodes と同じ並びにする。すでに正しい位置にある要素は動かさない。 */
 function place(parent, nodes) {
@@ -241,6 +267,7 @@ function place(parent, nodes) {
 
 function render() {
   const { sessions = [], accounts = [], error, demo } = board;
+  replies ??= makeReplies(el, { demo: () => demo });
   const table = $('board');
   $('sample').hidden = !demo;
   $('notice').hidden = !(error || sessions.length === 0);
@@ -257,17 +284,20 @@ function render() {
   }
 
   const focused = document.activeElement?.dataset?.toggle;
+  const writing = document.activeElement?.dataset?.reply ? document.activeElement : null;
   const counts = [];
   $('loading')?.remove();
   for (const group of GROUPS) {
-    const rows = sessions.filter((session) => group.states.includes(session.state)).sort((a, b) =>
-      // 返事待ちを先頭に。あとは、あなたの番は新しい順、作業中は始まった順で、むやみに入れ替えない。
-      (b.state === 'blocked') - (a.state === 'blocked') || (group.key === 'working' ? a.pid - b.pid : b.since - a.since));
-    if (rows.length) counts.push(el('span', { class: group.key }, `${group.name} `, el('b', { text: rows.length })));
-    place(bodyOf(group), rows.length ? [headOf(group, rows.length), ...rows.flatMap(nodesOf)] : []);
+    const count = sessions.filter((session) => group.states.includes(session.state)).length;
+    counts.push(el('span', { class: group.key }, `${group.name} `, el('b', { text: count })));
   }
+  place($('rows'), sessions.toSorted(byPlace).flatMap(nodesOf));
   const ids = new Set(sessions.map((session) => session.sessionId));
-  for (const id of drawn.keys()) if (!ids.has(id)) drawn.delete(id);
+  for (const id of drawn.keys()) {
+    if (ids.has(id)) continue;
+    drawn.delete(id);
+    replies.close(id);
+  }
   table.setAttribute('aria-busy', 'false');
   $('counts').replaceChildren(...counts);
   const yours = sessions.filter((session) => GROUPS[0].states.includes(session.state)).length;
@@ -276,6 +306,7 @@ function render() {
   if (focused && document.activeElement?.dataset?.toggle !== focused) {
     table.querySelector(`[data-toggle="${CSS.escape(focused)}"]`)?.focus();
   }
+  if (writing?.isConnected && document.activeElement !== writing) writing.focus();
   clock();
 }
 

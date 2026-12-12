@@ -1,0 +1,45 @@
+❯ AskUserQuestion を 1 回だけ使い、1 問「配置は？」選択肢は「横並び」「縦積み」で、両方の option に preview
+  を付けてください（3 行ほどの簡単な ASCII の図）。答えを受けたら「配置=…」とだけ書いてください。
+  ⎿  Invalid tool parameters
+
+● Answered Claude's questions:
+  ⎿  · 配置は？ → 縦積み
+
+● 配置=縦積み
+
+✻ Cogitated for 4s · done 8:45 PM
+
+❯ Bash ツールで次のコマンドをそのまま 1 回実行してください: touch
+  /tmp/probe/made-by-probe.txt
+
+  Did not run 1 call
+  ⎿  $ touch /tmp/probe/made-by-probe.txt
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ AskUserQuestion を使ってください。引数はこの JSON のとおり: {"questions":[{"question":"配置は？","header":"配置","mul
+  tiSelect":false,"options":[{"label":"横並び","description":"左から右へ","preview":"+---+ +---+\n| A | | B |\n+---+
+  +---+"},{"label":"縦積み","description":"上から下へ","preview":"+---+\n| A |\n+---+\n| B |\n+---+"}]}]}
+  答えを受けたら「配置=…」とだけ書いてください。
+
+● Answered Claude's questions:
+  ⎿  · 配置は？ → 縦積み
+
+● 配置=縦積み
+
+✻ Sautéed for 3s · done 8:46 PM
+
+❯ AskUserQuestion を 1 回だけ使い、1 問「薬味は？」multiSelect を true、選択肢は しょうが、みょうが
+  で聞いてください。答えを受けたら「薬味=…」とだけ書いてください。
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · 薬味
+
+  薬味は？
+  ❯ 1. [✔] しょうが
+           すりおろしか千切りで、さわやかな辛味が加わる
+    2. [ ] みょうが
+           細切りにすると、香りと爽やかな食感が出る
+    3. [✔] Type something else
+       Submit
+
+  ↑/↓ to navigate · space to toggle · esc to cancel

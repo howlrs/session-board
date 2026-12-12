@@ -3,11 +3,12 @@ import { createServer } from 'node:http';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Board } from './lib/board.mjs';
+import { Reply, loadKey } from './lib/reply.mjs';
 import { stateDir } from './lib/steps.mjs';
 
 const HOST = '127.0.0.1';
 const PUBLIC = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
-const FILES = new Set(['index.html', 'app.js', 'style.css', 'tokens.css', 'base.css', 'favicon.svg']);
+const FILES = new Set(['index.html', 'app.js', 'reply.js', 'style.css', 'tokens.css', 'base.css', 'favicon.svg']);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 const HEADERS = {
   'Content-Security-Policy': "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
@@ -17,7 +18,7 @@ const HEADERS = {
 };
 
 /** board.read() の結果を 1 秒ごとに見て、変わった時だけ開いている画面へ送る。 */
-export function createApp(board, { demo = false, interval = 1000 } = {}) {
+export function createApp(board, { demo = false, interval = 1000, reply = null } = {}) {
   const clients = new Set();
   let timer = null;
   let last = '';
@@ -45,9 +46,16 @@ export function createApp(board, { demo = false, interval = 1000 } = {}) {
     // DNS リバインディング対策: 自分宛ての Host だけを受ける。
     const host = (request.headers.host ?? '').replace(/:\d+$/, '');
     if (host !== 'localhost' && host !== HOST) return response.writeHead(403).end();
+    const { pathname } = new URL(request.url, `http://${HOST}`);
+    if (reply && (pathname === '/api/screen' || pathname === '/api/send')) {
+      const [status, body] = await reply.handle(request, pathname).then((result) => [200, result], (error) => {
+        if (!error.status) console.error(error);
+        return [error.status ?? 500, { error: error.status ? error.message : '送れませんでした。サーバーの記録を確かめてください' }];
+      });
+      return response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
+    }
     if (request.method !== 'GET') return response.writeHead(405, { Allow: 'GET' }).end();
 
-    const { pathname } = new URL(request.url, `http://${HOST}`);
     if (pathname === '/api/board') {
       return response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(snapshot()));
     }
@@ -79,7 +87,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const board = demo
     ? (await import('./lib/sample.mjs')).sampleBoard(Date.now(), process.argv.includes('--many') ? 20 : undefined)
     : new Board({ stepsDir: stateDir() });
-  createApp(board, { demo }).listen(port, HOST, () => {
+  const logDir = demo ? board.stepsDir : stateDir();
+  const reply = new Reply({ board, terminal: board.terminal, key: demo ? 'demo' : loadKey(logDir), logDir });
+  createApp(board, { demo, reply }).listen(port, HOST, () => {
     console.log(`http://localhost:${port}${demo ? '（見本データ）' : ''}`);
   });
 }

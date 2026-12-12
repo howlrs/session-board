@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# session-board の画面から返答できる形で、セッションを起動する。
+#   in-board claude --remote-control
+set -euo pipefail
+if [ $# -eq 0 ]; then
+  sed -n '2,3s/^# \{0,1\}//p' "$0" >&2
+  exit 2
+fi
+root="$(dirname "$(dirname "$(readlink -f "$0")")")"
+# セッションごとに tmux を分ける。環境変数が混ざらず、1 つが落ちても他に及ばない。
+name="board-$$"
+trap 'rm -f "${TMUX_TMPDIR:-/tmp}/tmux-$(id -u)/$name"' EXIT
+tmux -L "$name" -f "$root/tmux.conf" new-session -- "$@"
