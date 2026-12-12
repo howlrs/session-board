@@ -16,6 +16,10 @@ p:not([class]) { max-width: none; }
 .counts .working b { color: var(--color-cool); }
 .sample { padding-inline: var(--space-xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: 4px; }
 .link { margin-left: auto; color: var(--color-muted); }
+.density { min-height: 32px; padding: 0 var(--space-sm); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); background: none; color: var(--color-ink-2); font-size: var(--text-xs); cursor: pointer; }
+.density:hover { border-color: var(--color-muted); color: var(--color-ink); }
+.density:active { background: var(--color-paper-2); }
+.density[aria-pressed="true"] { background: var(--color-ink-2); border-color: var(--color-ink-2); color: var(--color-paper); }
 .stale .link { color: var(--color-bad); }
 .stale main { opacity: 0.55; }
 
@@ -23,9 +27,17 @@ main { max-width: 110rem; margin-inline: auto; padding: 0 var(--space-lg) var(--
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 th { text-align: left; font-weight: 400; }
 thead th { padding: var(--space-sm) var(--space-lg) var(--space-xs) 0; vertical-align: top; color: var(--color-muted); font-size: var(--text-xs); }
-thead th:nth-child(1) { width: 30%; }
-thead th:nth-child(2) { width: 32%; }
+#board > thead th:nth-child(1) { width: 28%; }
+#board > thead th:nth-child(2) { width: 29%; }
+#board > thead th:nth-child(4) { width: 9.5rem; padding-right: 0; }
 .key { display: block; }
+
+.account { display: flex; flex-wrap: wrap; gap: var(--space-2xs) var(--space-lg); align-items: baseline; padding: var(--space-xs) 0; border-bottom: var(--rule-hair) solid var(--color-rule); }
+.account b { margin-right: var(--space-xs); font-weight: 500; overflow-wrap: anywhere; }
+.account dl { display: flex; flex-wrap: wrap; gap: var(--space-3xs) var(--space-md); margin: 0; font-size: var(--text-xs); }
+.account dl > div { display: flex; gap: var(--space-2xs); align-items: baseline; }
+.account dt { color: var(--color-muted); white-space: nowrap; }
+.account dd { margin: 0; color: var(--color-ink-2); font-variant-numeric: tabular-nums; }
 
 .group th { padding: var(--space-md) 0 var(--space-2xs); font-weight: 500; color: var(--color-ink-2); }
 .yours .group th { color: var(--color-accent); }
@@ -34,12 +46,16 @@ thead th:nth-child(2) { width: 32%; }
 .row > * { padding: var(--space-sm) var(--space-lg) var(--space-sm) 0; vertical-align: top; border-top: var(--rule-hair) solid var(--color-rule); overflow-wrap: anywhere; }
 .row.blocked > * { background: var(--color-accent-soft); color: var(--color-ink); }
 .row.blocked > :first-child { padding-left: var(--space-sm); }
+.row.blocked > .tokens { padding-right: var(--space-sm); }
 
 .title { display: block; width: 100%; min-height: 32px; margin: calc(-1 * var(--space-2xs)) 0 0; padding: var(--space-2xs) 0; border: 0; background: none; color: var(--color-ink); font-size: var(--text-md); font-weight: 500; line-height: 1.5; text-align: left; cursor: pointer; }
 .title:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
 .title:active { color: var(--color-accent); }
-.place, .time, .fraction { font-family: var(--font-outlier); font-variant-numeric: tabular-nums slashed-zero; }
+.place, .time, .fraction, .figure { font-family: var(--font-outlier); font-variant-numeric: tabular-nums slashed-zero; }
 .place { color: var(--color-muted); font-size: var(--text-xs); }
+.owner { color: var(--color-ink-2); font-size: var(--text-xs); }
+.row > .tokens { padding-right: 0; }
+.figure { color: var(--color-ink-2); }
 .request, .say, .recap { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
 .request { -webkit-line-clamp: 1; color: var(--color-muted); }
 .say { -webkit-line-clamp: 3; color: var(--color-ink); }
@@ -81,6 +97,10 @@ p.full, .words { white-space: pre-wrap; }
 .plan .current { color: var(--color-cool); }
 .ops li { display: grid; grid-template-columns: minmax(0, 1fr) 5em auto; gap: var(--space-xs); align-items: baseline; }
 .ops .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage { table-layout: auto; width: auto; font-variant-numeric: tabular-nums; }
+.usage :is(th, td) { padding: 0 var(--space-md) var(--space-3xs) 0; text-align: right; font-size: var(--text-sm); }
+.usage thead th, .usage tbody th { color: var(--color-muted); font-size: var(--text-xs); }
+.usage tbody th { text-align: left; }
 .parts a:hover { color: var(--color-accent); }
 
 .notice { max-width: 40rem; padding: var(--space-2xl) 0; }
@@ -89,6 +109,31 @@ p.full, .words { white-space: pre-wrap; }
 .loading td { padding: var(--space-md) var(--space-lg) var(--space-md) 0; border-top: var(--rule-hair) solid var(--color-rule); }
 .bone { display: block; height: 14px; margin-bottom: var(--space-xs); border-radius: 4px; background: var(--color-paper-2); }
 .bone.short { max-width: 60%; }
+
+/* 詰めた表示。1 セッションを 1 行にする。省いた分は、名前を押すと出る詳細で読める。 */
+.dense .key, .dense :is(.request, .owner, .recap, .op, .progress .meta, .declared .trail) { display: none; }
+.dense main { padding-bottom: var(--space-md); }
+.dense #board > thead th:nth-child(1) { width: 25%; }
+.dense #board > thead th:nth-child(2) { width: 22%; }
+.dense #board > thead th:nth-child(4) { width: 11rem; }
+.dense .group th { padding: var(--space-xs) 0 var(--space-3xs); line-height: 1.4; }
+.dense #board > thead th { padding-block: var(--space-2xs); }
+.dense .row > * { padding-block: var(--space-3xs); vertical-align: middle; }
+.dense .cell { display: flex; gap: var(--space-sm); align-items: center; min-width: 0; }
+.dense .cell > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dense .title { flex: 0 1 auto; width: auto; min-height: 28px; margin: 0; padding: 0; font-size: var(--text-sm); line-height: 28px; }
+.dense .place { flex: 1 1 0; min-width: 5rem; }
+.dense .step { flex: 1; align-items: center; }
+.dense .step > :last-child { overflow: hidden; text-overflow: ellipsis; }
+.dense .fraction { font-size: var(--text-sm); }
+.dense .segments { order: -1; flex: 0 0 5rem; margin: 0; }
+.dense .trail { flex: 0 1 12rem; width: 12rem; }
+.dense .state { flex: none; }
+.dense .chip { min-width: 5.5em; text-align: center; }
+.dense .state .time { min-width: 6.5em; }
+.dense .say { display: block; flex: 1; }
+.dense .tokens .cell { justify-content: space-between; gap: var(--space-xs); }
+.dense .tokens .cell > * { flex: none; }
 
 /* 端末の横に細く置いた時は、1 セッションを 1 かたまりに積む。 */
 @media (max-width: 60rem) {
@@ -102,4 +147,15 @@ p.full, .words { white-space: pre-wrap; }
   .row.blocked > :first-child { padding-left: 0; }
   .row > td::before { content: attr(data-label); display: block; color: var(--color-muted); font-size: var(--text-xs); }
   .title { min-height: 44px; }
+  .usage, .usage :is(tr, td, tbody, thead) { display: revert; width: auto; }
+  .tokens .cell { display: flex; gap: var(--space-md); }
+  .dense .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-sm); padding: var(--space-2xs) 0; }
+  .dense .row > * { padding: 0; }
+  .dense .row.blocked { padding-inline: var(--space-xs); }
+  .dense .row > td::before { content: none; }
+  .dense .now { grid-column: 1 / -1; }
+  .dense .row > .progress { display: none; }
+  .dense .row > .declared { display: block; grid-row: 1; grid-column: 2; width: auto; }
+  .dense .declared :is(.segments, .step > :last-child) { display: none; }
+  .dense .row > .tokens { display: none; }
 }

@@ -24,8 +24,8 @@ export function createApp(board, { demo = false, interval = 1000 } = {}) {
 
   const snapshot = () => {
     try {
-      const { at, sessions } = board.read();
-      return { at, demo, sessions };
+      const { at, accounts, sessions } = board.read();
+      return { at, demo, accounts, sessions };
     } catch (error) {
       console.error(error);
       return { at: Date.now(), demo, error: `セッションの状態を読めませんでした（${error.code ?? error.name}）` };
@@ -77,7 +77,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const demo = process.argv.includes('--demo');
   const port = Number(process.env.PORT ?? (demo ? 8083 : 8082));
   const board = demo
-    ? (await import('./lib/sample.mjs')).sampleBoard()
+    ? (await import('./lib/sample.mjs')).sampleBoard(Date.now(), process.argv.includes('--many') ? 20 : undefined)
     : new Board({ stepsDir: stateDir() });
   createApp(board, { demo }).listen(port, HOST, () => {
     console.log(`http://localhost:${port}${demo ? '（見本データ）' : ''}`);

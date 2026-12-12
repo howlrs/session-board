@@ -11,6 +11,8 @@ const STATE_NAME = {
 };
 const STALE_AFTER = 6000; // サーバーは 1 秒ごとに知らせる。これより空いたら止まったとみなす
 
+const DENSE_KEY = 'session-board:dense';
+
 let board = null;
 let heardAt = 0;
 const opened = new Set(decodeURIComponent(location.hash.slice(1)).split(',').filter(Boolean));
@@ -43,6 +45,16 @@ function span(ms) {
   if (hours < 24) return `${hours}時間${minutes % 60}分`;
   return `${Math.floor(hours / 24)}日`;
 }
+
+/** 1234 → 1,234 / 123456 → 12.3万 / 1236222626 → 12.4億 */
+function amount(tokens) {
+  if (tokens < 1e4) return tokens.toLocaleString('ja-JP');
+  const [value, unit] = tokens < 99_995_000 ? [tokens / 1e4, '万'] : [tokens / 1e8, '億'];
+  return value.toLocaleString('ja-JP', { maximumFractionDigits: value < 100 ? 1 : 0 }) + unit;
+}
+const modelName = (model) => model.replace(/^claude-/, '');
+const modelList = (models) => Object.entries(models).filter(([, output]) => output > 0).sort((a, b) => b[1] - a[1])
+  .map(([model, output]) => `${modelName(model)} ${amount(output)}`).join('、');
 
 /** 経過時間。1 秒ごとに clock() が書き直す。 */
 const elapsed = (since, after = '') => el('span', { class: 'time', 'data-since': since, 'data-after': after });
@@ -83,7 +95,7 @@ function trail(session) {
 
 function progress(session) {
   const { steps, recap } = session;
-  const cell = el('td', { class: 'progress', 'data-label': '進み具合' });
+  const cell = el('div', { class: 'cell' });
   if (steps) {
     const total = steps.steps.length;
     const done = steps.current === total;
@@ -103,13 +115,13 @@ function progress(session) {
     cell.append(el('p', { class: 'meta', text: session.request ? 'まだ操作はありません' : 'まだ依頼がありません' }));
   }
   if (recap && session.state !== 'working') cell.append(el('p', { class: 'recap', text: plain(recap.text) }));
-  return cell;
+  return el('td', { class: steps ? 'progress declared' : 'progress', 'data-label': '進み具合' }, cell);
 }
 
 function now(session) {
   const { state, running, helpers, question } = session;
   const say = session.says.at(-1);
-  const cell = el('td', { class: 'now', 'data-label': 'いま' });
+  const cell = el('div', { class: 'cell' });
   const unit = state === 'working' || state === 'background' ? '' : '前から';
   cell.append(el('p', { class: 'state' }, el('span', { class: 'chip', text: session.request ? STATE_NAME[state] : '依頼前' }), elapsed(session.since, unit)));
   if (state === 'blocked') {
@@ -120,22 +132,51 @@ function now(session) {
   const op = running.at(-1);
   if (op && state === 'working') cell.append(el('p', { class: 'op' }, el('span', { class: 'label', text: op.label }), elapsed(op.at)));
   if (helpers.length) cell.append(el('p', { class: 'op' }, el('span', { class: 'label', text: `sub-agent ${helpers.length}件: ${helpers.join('、')}` })));
-  return cell;
+  return el('td', { class: 'now', 'data-label': 'いま' }, cell);
+}
+
+function tokens({ usage }) {
+  const cell = el('div', { class: 'cell' });
+  if (usage.context === null) {
+    cell.append(el('p', { class: 'meta', text: 'まだありません' }));
+  } else {
+    cell.append(
+      el('p', {}, el('span', { class: 'meta', text: '出力 ' }), el('span', { class: 'figure', text: amount(usage.today.output) })),
+      el('p', {}, el('span', { class: 'meta', text: '文脈 ' }), el('span', { class: 'figure', text: amount(usage.context) })),
+    );
+  }
+  return el('td', { class: 'tokens', 'data-label': 'トークン（今日の出力、いまの文脈）' }, cell);
+}
+
+const accountName = (id) => board.accounts.find((account) => account.id === id)?.name;
+
+function accountLine({ name, plan, live, today, models }) {
+  const pair = (term, value) => el('div', {}, el('dt', { text: term }), el('dd', { text: value }));
+  return el('div', { class: 'account' },
+    el('p', {}, el('b', { text: name }), el('span', { class: 'meta', text: [plan, `${live}セッション`].filter(Boolean).join('、') })),
+    el('dl', {},
+      pair('今日の出力', amount(today.output)),
+      pair('新しい入力', amount(today.input)),
+      pair('キャッシュ読み', amount(today.cacheRead)),
+      modelList(models) && pair('出力の内訳', modelList(models))));
 }
 
 function what(session) {
   const isOpen = opened.has(session.sessionId);
-  return el('th', { class: 'what', scope: 'row' },
+  // アカウントが 1 つだけの時は、上の欄を見れば分かるので行には出さない。
+  const account = board.accounts.length > 1 && session.usage.account && accountName(session.usage.account);
+  return el('th', { class: 'what', scope: 'row' }, el('div', { class: 'cell' },
     el('button', { type: 'button', class: 'title', 'data-toggle': session.sessionId, 'aria-expanded': String(isOpen), text: session.title }),
     el('p', { class: 'place', text: session.place }),
+    account && el('p', { class: 'owner', text: account }),
     session.request && el('p', { class: 'request', text: `依頼「${plain(session.request.text)}」` }),
-  );
+  ));
 }
 
 function detail(session) {
-  const { request, steps, recap, says, recentOps, link } = session;
+  const { request, steps, recap, says, recentOps, link, usage } = session;
   const part = (name, ...children) => el('section', {}, el('h3', { text: name }), ...children);
-  const cell = el('td', { colspan: 3 }, el('div', { class: 'parts' },
+  const cell = el('td', { colspan: 4 }, el('div', { class: 'parts' },
     request && part('直近の依頼', el('p', { class: 'full', text: request.text }), el('p', { class: 'meta' }, elapsed(request.at, '前'))),
     steps && part('申告された工程',
       el('ol', { class: 'plan' }, ...steps.steps.map((step, i) => el('li', {
@@ -149,6 +190,13 @@ function detail(session) {
       el('span', { class: 'label', text: op.label }),
       el('span', { class: 'meta', text: op.phase ? PHASE_NAME[op.phase] : '分類なし' }),
       op.endedAt ? el('span', { class: 'time', text: span(op.endedAt - op.at) }) : elapsed(op.at, ' 実行中'))))),
+    usage.context !== null && part('トークン（sub-agent を含む）',
+      el('table', { class: 'usage' },
+        el('thead', {}, el('tr', {}, el('td'), ...['出力', '新しい入力', 'キャッシュ読み'].map((text) => el('th', { scope: 'col', text })))),
+        el('tbody', {}, ...[['今日', usage.today], ['始めから', usage.total]].map(([name, sum]) => el('tr', {}, el('th', { scope: 'row', text: name }),
+          ...[sum.output, sum.input, sum.cacheRead].map((value) => el('td', { text: amount(value) })))))),
+      el('p', { class: 'meta', text: `出力の内訳: ${modelList(usage.models)}` }),
+      el('p', { class: 'meta', text: `アカウント: ${accountName(usage.account) ?? '記録なし'}` })),
     link && part('操作する', el('a', { href: link, target: '_blank', rel: 'noreferrer', text: 'claude.ai でこのセッションを開く' })),
   ));
   return el('tr', { class: 'detail' }, cell);
@@ -160,9 +208,9 @@ const drawn = new Map(); // sessionId ごとに、描いた時の内容と行
 function nodesOf(session) {
   const old = drawn.get(session.sessionId);
   const isOpen = opened.has(session.sessionId);
-  const key = JSON.stringify(session) + isOpen;
+  const key = JSON.stringify([session, isOpen, board.accounts.map(({ id, name }) => [id, name])]);
   if (old?.key === key) return old.nodes;
-  const nodes = [el('tr', { class: `row ${session.state}` }, what(session), progress(session), now(session))];
+  const nodes = [el('tr', { class: `row ${session.state}` }, what(session), progress(session), now(session), tokens(session))];
   if (isOpen) nodes.push(detail(session));
   const scrolled = [...(old?.nodes[1]?.querySelectorAll('.full') ?? [])].map((part) => part.scrollTop);
   requestAnimationFrame(() => {
@@ -179,7 +227,7 @@ function headOf(group, count) {
   const text = `${group.name} ${count}`;
   const head = bodyOf(group).querySelector('.group');
   if (head?.textContent === text) return head;
-  return el('tr', { class: 'group' }, el('th', { colspan: 3, scope: 'rowgroup', text }));
+  return el('tr', { class: 'group' }, el('th', { colspan: 4, scope: 'rowgroup', text }));
 }
 
 /** 子を nodes と同じ並びにする。すでに正しい位置にある要素は動かさない。 */
@@ -192,11 +240,12 @@ function place(parent, nodes) {
 }
 
 function render() {
-  const { sessions = [], error, demo } = board;
+  const { sessions = [], accounts = [], error, demo } = board;
   const table = $('board');
   $('sample').hidden = !demo;
   $('notice').hidden = !(error || sessions.length === 0);
   table.hidden = !$('notice').hidden;
+  $('accounts').replaceChildren(...accounts.map(accountLine));
   if (!$('notice').hidden) {
     $('notice-title').textContent = error ? '読み取りに失敗しました' : '開いているセッションはありません';
     $('notice-body').textContent = error
@@ -236,6 +285,17 @@ $('board').addEventListener('click', (event) => {
   if (!opened.delete(id)) opened.add(id);
   history.replaceState(null, '', opened.size ? `#${[...opened].join(',')}` : location.pathname);
   render();
+});
+
+function setDense(dense) {
+  document.body.classList.toggle('dense', dense);
+  $('density').setAttribute('aria-pressed', String(dense));
+}
+setDense(localStorage.getItem(DENSE_KEY) === '1');
+$('density').addEventListener('click', () => {
+  const dense = !document.body.classList.contains('dense');
+  localStorage.setItem(DENSE_KEY, dense ? '1' : '0');
+  setDense(dense);
 });
 
 const stream = new EventSource('/api/stream');

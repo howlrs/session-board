@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +11,8 @@ import { phaseOf } from '../lib/phase.mjs';
 import { readSteps, writeSteps } from '../lib/steps.mjs';
 import { Transcript } from '../lib/transcript.mjs';
 import { createApp } from '../server.mjs';
-import { logLines, sampleBoard } from '../lib/sample.mjs';
+import { ACCOUNTS, logLines, makeHome, reply, sampleBoard } from '../lib/sample.mjs';
+import { Usage, UsageLog } from '../lib/usage.mjs';
 
 const NOW = Date.parse('2026-12-12T12:00:00Z');
 const iso = (offset) => new Date(NOW + offset).toISOString();
@@ -182,4 +183,49 @@ test('見本のログは実際の記録と同じ形で読める', () => {
   const transcript = read(logLines({ request: '依頼', requestAt: NOW, ops: [{ name: 'Read', input: { file_path: '/a/b.ts' } }] }));
   assert.equal(transcript.ops[0].label, 'Read: b.ts');
   assert.equal(transcript.open.size, 0);
+});
+
+const turn = (id, offset, usage, model = 'claude-opus-5-5') => ({ type: 'assistant', timestamp: iso(offset), message: { id, model, content: [], usage } });
+const used = (output, input, write, read) => ({ output_tokens: output, input_tokens: input, cache_creation_input_tokens: write, cache_read_input_tokens: read });
+
+test('使用量: 同じ応答の行は 1 回だけ数え、文脈は直近の応答の大きさにする', () => {
+  const log = new UsageLog(tempFile(lines([
+    { type: 'session-owner', accountUuid: 'a' },
+    turn('m1', 0, used(10, 1, 100, 1000)), turn('m1', 1, used(10, 1, 100, 1000)),
+    turn('m2', 2, used(20, 2, 200, 1100)), turn('m3', 3, used(0, 0, 0, 0), '<synthetic>'),
+  ])));
+  log.sync();
+  log.sync();
+  const [part, ...others] = log.parts.values();
+  assert.equal(others.length, 0);
+  assert.deepEqual(part.used, { output: 30, input: 303, cacheRead: 2100 });
+  assert.equal(part.owner, 'a');
+  assert.equal(log.context, 1322);
+});
+
+test('使用量: 終わったセッションと sub-agent も今日の分に入れ、昨日の分は開いているセッションの累計だけに入れる', () => {
+  const DAY = 24 * 3600e3;
+  const { root, claudeDir } = makeHome(NOW, [{ title: 'a', place: 'p', status: 'idle', since: NOW }]);
+  const folder = join(claudeDir, 'projects', 'p');
+  mkdirSync(join(folder, 'open', 'subagents'), { recursive: true });
+  const write = (name, records, at = NOW) => {
+    const path = join(folder, name);
+    writeFileSync(path, lines(records));
+    utimesSync(path, at / 1000, at / 1000);
+  };
+  const owner = (accountUuid) => ({ type: 'session-owner', accountUuid });
+  write('open.jsonl', [owner(ACCOUNTS.main), turn('o1', -DAY, used(1000, 0, 0, 0)), turn('o2', 0, used(1, 0, 0, 0))]);
+  write('open/subagents/agent-1.jsonl', [turn('s1', 0, used(10, 0, 0, 0), 'claude-haiku-5-5')]);
+  write('closed.jsonl', [owner(ACCOUNTS.second), turn('c1', 0, used(100, 0, 0, 0))]);
+  write('old.jsonl', [owner(ACCOUNTS.main), turn('x1', -DAY, used(5000, 0, 0, 0))], NOW - DAY);
+
+  const { accounts, sessions } = new Usage({ claudeDir, accountFile: join(root, '.claude.json') }).read(NOW, new Set(['open']));
+  const open = sessions.get('open');
+  assert.equal(open.today.output, 11);
+  assert.equal(open.total.output, 1011);
+  assert.deepEqual(open.models, { 'claude-opus-5-5': 1001, 'claude-haiku-5-5': 10 });
+  assert.deepEqual(accounts.map(({ name, plan, live, today }) => [name, plan, live, today.output]), [
+    ['second@example.com', null, 0, 100],
+    ['main@example.com', 'Max 20x', 1, 11],
+  ]);
 });
