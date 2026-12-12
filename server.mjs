@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { homedir } from 'node:os';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Board } from './lib/board.mjs';
@@ -7,7 +8,8 @@ import { Reply, loadKey } from './lib/reply.mjs';
 import { stateDir } from './lib/steps.mjs';
 
 const HOST = '127.0.0.1';
-const PUBLIC = join(fileURLToPath(new URL('.', import.meta.url)), 'public');
+const ROOT = fileURLToPath(new URL('.', import.meta.url));
+const PUBLIC = join(ROOT, 'public');
 const FILES = new Set(['index.html', 'app.js', 'reply.js', 'style.css', 'tokens.css', 'base.css', 'favicon.svg']);
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 const HEADERS = {
@@ -20,13 +22,15 @@ const HEADERS = {
 /** board.read() の結果を 1 秒ごとに見て、変わった時だけ開いている画面へ送る。 */
 export function createApp(board, { demo = false, interval = 1000, reply = null } = {}) {
   const clients = new Set();
+  // 画面に出す起動の例。見本では、この PC の置き場所を見せない。
+  const launcher = join(demo ? '~/session-board' : ROOT.replace(homedir(), '~'), 'bin/in-board');
   let timer = null;
   let last = '';
 
   const snapshot = () => {
     try {
       const { at, accounts, sessions } = board.read();
-      return { at, demo, accounts, sessions };
+      return { at, demo, launcher, accounts, sessions };
     } catch (error) {
       console.error(error);
       return { at: Date.now(), demo, error: `セッションの状態を読めませんでした（${error.code ?? error.name}）` };

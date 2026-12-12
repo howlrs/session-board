@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>表紙</title>
+  <link rel="stylesheet" href="../../public/tokens.css">
+  <link rel="stylesheet" href="../../public/base.css">
+  <style>
+    body { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 36px; height: 100vh; padding: 56px 0 0 64px; overflow: hidden; }
+    h1 { max-width: none; font-family: var(--font-outlier); font-size: 34px; line-height: 1.2; color: var(--color-ink-2); }
+    p { margin-top: 14px; max-width: none; font-size: 44px; font-weight: 500; line-height: 1.35; }
+    /* 一覧の行だけを、右と下へはみ出させて見せる。 */
+    .board { overflow: hidden; border: 1px solid var(--color-rule-2); border-width: 1px 0 0 1px; border-radius: 12px 0 0 0; }
+    .board img { max-width: none; width: 1760px; margin: -316px 0 0 -26px; }
+    @media (max-width: 1000px) {
+      body { gap: 48px; padding: 72px 0 0 56px; }
+      h1 { font-size: 38px; }
+      p { font-size: 54px; }
+      .board img { width: 2000px; margin: -360px 0 0 -30px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>session-board</h1>
+    <p>開いている Claude Code を、<br>1画面で見て、その場で返す。</p>
+  </header>
+  <div class="board"><img src="../images/overview-wide.png" alt=""></div>
+</body>
+</html>

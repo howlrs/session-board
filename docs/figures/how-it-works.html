@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>仕組み</title>
+  <link rel="stylesheet" href="../../public/tokens.css">
+  <link rel="stylesheet" href="../../public/base.css">
+  <style>
+    svg { width: 100vw; height: 100vh; font-family: var(--font-body); }
+    .box { fill: var(--color-paper-2); stroke: var(--color-rule-2); }
+    .inner { fill: var(--color-paper-3); stroke: var(--color-rule); }
+    .name { fill: var(--color-ink); font-size: 21px; font-weight: 500; }
+    .text { fill: var(--color-ink-2); font-size: 17px; }
+    .small { fill: var(--color-muted); font-size: 15px; }
+    .code { font-family: var(--font-outlier); font-size: 15px; }
+    .read { fill: none; stroke: var(--color-cool); stroke-width: 2.5; }
+    .send { fill: none; stroke: var(--color-accent); stroke-width: 2.5; }
+    .read-text { fill: var(--color-cool); font-size: 17px; } .send-text { fill: var(--color-accent); font-size: 17px; }
+  </style>
+</head>
+<body>
+<svg viewBox="0 0 1200 620" role="img" aria-label="セッションのログを session-board が読んでブラウザに出し、返答は確認のあと tmux を通して端末へ届く。すべて 127.0.0.1 の中で完結する">
+  <defs>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="var(--color-cool)"/></marker>
+    <marker id="s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 10 5 0 10z" fill="var(--color-accent)"/></marker>
+  </defs>
+  <rect class="box" x="40" y="60" width="300" height="440" rx="12"/>
+  <text class="name" x="64" y="100">端末</text>
+  <rect class="inner" x="64" y="124" width="252" height="132" rx="8"/>
+  <text class="text" x="84" y="158">会話ログと状態ファイル</text>
+  <text class="small code" x="84" y="190">~/.claude/projects</text>
+  <text class="small code" x="84" y="214">~/.claude/sessions</text>
+  <text class="small" x="84" y="240">Codex、agy のログも読む</text>
+  <rect class="inner" x="64" y="336" width="252" height="132" rx="8"/>
+  <text class="text" x="84" y="370">動いているセッション</text>
+  <text class="small code" x="84" y="402">in-board claude</text>
+  <text class="small" x="84" y="430">tmux の中で起動したものだけ</text>
+  <text class="small" x="84" y="452">返答を受け取れる</text>
+
+  <rect class="box" x="450" y="60" width="300" height="440" rx="12"/>
+  <text class="name" x="474" y="100">session-board</text>
+  <rect class="inner" x="474" y="124" width="252" height="132" rx="8"/>
+  <text class="text" x="494" y="158">増えた分だけ読む</text>
+  <text class="small" x="494" y="190">依頼、途中の報告、工程</text>
+  <text class="small" x="494" y="214">トークン量、残り枠</text>
+  <rect class="inner" x="474" y="336" width="252" height="132" rx="8"/>
+  <text class="text" x="494" y="370">送る前に確かめる</text>
+  <text class="small" x="494" y="402">合言葉と、送信元の画面</text>
+  <text class="small" x="494" y="426">宛先が端末の前面にいるか</text>
+  <text class="small" x="494" y="450">見ていた画面と同じか</text>
+
+  <rect class="box" x="860" y="60" width="300" height="440" rx="12"/>
+  <text class="name" x="884" y="100">ブラウザ</text>
+  <rect class="inner" x="884" y="124" width="252" height="132" rx="8"/>
+  <text class="text" x="904" y="158">一覧</text>
+  <text class="small" x="904" y="190">何を、どこまで、いま</text>
+  <text class="small" x="904" y="214">1 秒ごとに更新</text>
+  <rect class="inner" x="884" y="336" width="252" height="132" rx="8"/>
+  <text class="text" x="904" y="370">返答</text>
+  <text class="small" x="904" y="402">文章、選択肢、許可の確認</text>
+
+  <path class="read" d="M316 190H468" marker-end="url(#r)"/><text class="read-text" x="372" y="178">読む</text>
+  <path class="read" d="M726 190H878" marker-end="url(#r)"/><text class="read-text" x="774" y="178">見せる</text>
+  <path class="send" d="M884 402H732" marker-end="url(#s)"/><text class="send-text" x="790" y="390">送る</text>
+  <path class="send" d="M474 402H322" marker-end="url(#s)"/><text class="send-text" x="354" y="390">打ち込む</text>
+
+  <text class="text" x="600" y="552" text-anchor="middle">すべて自分の PC の中（127.0.0.1）で動く。会話の中身は外へ送らない。</text>
+  <text class="small" x="600" y="582" text-anchor="middle">外へ尋ねるのは、Claude Code と agy の残り枠だけ。どちらも公式コマンドを使い、トークンは使わない。</text>
+</svg>
+</body>
+</html>

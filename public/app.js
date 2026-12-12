@@ -127,7 +127,7 @@ function now(session) {
   const unit = state === 'working' || state === 'background' ? '' : '前から';
   cell.append(el('p', { class: 'state' }, el('span', { class: 'chip', text: session.request ? STATE_NAME[state] : '依頼前' }), elapsed(session.since, unit)));
   if (state === 'blocked') {
-    cell.append(el('p', { class: 'say', text: question ?? '端末で確認を求めています' }));
+    cell.append(el('p', { class: 'say', text: question ?? (running.length ? `確認待ち: ${running.at(-1).label}` : '端末で確認を求めています') }));
   } else if (say) {
     cell.append(el('p', { class: 'say', text: plain(say.text) }));
   }
@@ -227,7 +227,7 @@ function detail(session) {
       el('p', { class: 'meta', text: `出力の内訳: ${modelList(usage.models)}` }),
       el('p', { class: 'meta', text: `アカウント: ${accountName(usage.account) ?? '記録なし'}` })),
     !session.sendable && part('この画面から返答するには', el('p', { text: 'いまの起動のしかたでは送れません。次の形で起動し直すと、ここに返答の欄が出ます。' }),
-      el('code', { text: '~/workspace/mine/session-board/bin/in-board claude --resume' })),
+      el('code', { text: `${board.launcher} claude --resume` })),
     link && part('claude.ai で操作する', el('a', { href: link, target: '_blank', rel: 'noreferrer', text: 'このセッションを開く' })),
   ));
   return el('tr', { class: 'detail' }, cell);

@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node server.mjs",
     "demo": "node server.mjs --demo",
-    "test": "node --test"
+    "test": "node --test",
+    "shots": "node docs/shots.mjs"
   }
 }

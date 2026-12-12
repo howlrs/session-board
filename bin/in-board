@@ -6,6 +6,8 @@ if [ $# -eq 0 ]; then
   sed -n '2,3s/^# \{0,1\}//p' "$0" >&2
   exit 2
 fi
+# すでに tmux の中なら、画面からはそのまま送れる。入れ子にはしない。
+if [ -n "${TMUX:-}" ]; then exec "$@"; fi
 root="$(dirname "$(dirname "$(readlink -f "$0")")")"
 # セッションごとに tmux を分ける。環境変数が混ざらず、1 つが落ちても他に及ばない。
 name="board-$$"
