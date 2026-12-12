@@ -37,7 +37,7 @@ export function makeReplies(el, { demo }) {
       el('code', { text: 'cat ~/.local/state/session-board/send-key' }),
       el('div', { class: 'send' }, el('input', { id: `key-${id}`, type: 'password', autocomplete: 'off' }), el('button', { type: 'submit', text: '覚える' })));
     const live = el('div', { class: 'live' }, el('div', {}, ask, form, note), el('details', { open: true }, el('summary', { text: '端末の写しとキー' }), screen, keys));
-    const node = el('tr', { class: 'reply' }, el('td', { colspan: 4 }, unlock, live));
+    const node = el('tr', { class: 'reply' }, el('td', { colspan: 5 }, unlock, live));
     const panel = { node, seen: '', drawn: '', busy: false };
 
     const show = () => { unlock.hidden = key !== ''; live.hidden = key === ''; };

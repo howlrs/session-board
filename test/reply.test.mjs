@@ -140,10 +140,10 @@ Current week (all models): 71% used · day 5 of 7 · resets Dec 15, 10am (Asia/T
 Current week (Fable): 69% used · resets Jan 2, 10:30pm (Asia/Tokyo)
 
   79%  Start fresh when you switch tasks`;
-  assert.deepEqual(parseClaudeUsage(answer, now).map(({ name, used, resetsAt }) => [name, used, resetsAt]), [
-    ['5時間枠', 12, new Date(2026, 11, 13, 1, 20).getTime()],
-    ['週の枠（全体）', 71, new Date(2026, 11, 15, 10).getTime()],
-    ['週の枠（Fable）', 69, new Date(2027, 0, 2, 22, 30).getTime()],
+  assert.deepEqual(parseClaudeUsage(answer, now).map(({ pool, window, used, resetsAt }) => [pool, window, used, resetsAt]), [
+    ['全体', 'short', 12, new Date(2026, 11, 13, 1, 20).getTime()],
+    ['全体', 'long', 71, new Date(2026, 11, 15, 10).getTime()],
+    ['Fable', 'long', 69, new Date(2027, 0, 2, 22, 30).getTime()],
   ]);
   assert.throws(() => parseClaudeUsage('Not logged in', now));
 
@@ -184,7 +184,7 @@ test('Codex と agy: 今日の使用量と残り枠を、手元の記録と公�
   await limits.pending;
   const [codex, agy] = others.read(Date.now() + 10_000);
   assert.deepEqual(codex.today, { output: 12, input: 24, cacheRead: 96 });
-  assert.deepEqual([codex.plan, ...codex.limits.map(({ name, used }) => `${name} ${used}`)], ['plus', '5時間枠 0', '週の枠 44']);
+  assert.deepEqual([codex.plan, ...codex.limits.map(({ window, used }) => `${window} ${used}`)], ['plus', 'short 0', 'long 44']);
   assert.deepEqual(agy.today, { output: 9, input: 100, cacheRead: 50 });
-  assert.deepEqual(agy.limits.map(({ name, used }) => `${name} ${used}`), ['Claude/GPT 週の枠 75']);
+  assert.deepEqual(agy.limits.map(({ pool, window, used }) => `${pool} ${window} ${used}`), ['Claude/GPT long 75']);
 });

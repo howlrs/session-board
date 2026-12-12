@@ -231,9 +231,9 @@ test('使用量: 終わったセッションと sub-agent も今日の分に入�
   const open = sessions.get('open');
   assert.equal(open.today.output, 11);
   assert.equal(open.total.output, 1011);
-  assert.deepEqual(open.models, { 'claude-opus-5-5': 1001, 'claude-haiku-5-5': 10 });
+  assert.deepEqual(Object.entries(open.models).map(([model, { output }]) => [model, output]).sort(), [['claude-haiku-5-5', 10], ['claude-opus-5-5', 1001]]);
   assert.deepEqual(accounts.map(({ name, plan, live, today }) => [name, plan, live, today.output]), [
-    ['main@example.com', 'Max 20x', 1, 11],
+    ['main@example.com', 'Max', 1, 11],
     ['second@example.com', null, 0, 100],
   ]);
 });

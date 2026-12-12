@@ -14,8 +14,6 @@ const STATE_NAME = {
 };
 const STALE_AFTER = 6000; // サーバーは 1 秒ごとに知らせる。これより空いたら止まったとみなす
 
-const DENSE_KEY = 'session-board:dense';
-
 let board = null;
 let heardAt = 0;
 const opened = new Set(decodeURIComponent(location.hash.slice(1)).split(',').filter(Boolean));
@@ -56,8 +54,8 @@ function amount(tokens) {
   return value.toLocaleString('ja-JP', { maximumFractionDigits: value < 100 ? 1 : 0 }) + unit;
 }
 const modelName = (model) => model.replace(/^claude-/, '');
-const modelList = (models) => Object.entries(models).filter(([, output]) => output > 0).sort(([a], [b]) => a.localeCompare(b))
-  .map(([model, output]) => `${modelName(model)} ${amount(output)}`).join('、');
+const modelList = (models) => Object.entries(models).filter(([, { output }]) => output > 0).sort(([a], [b]) => a.localeCompare(b))
+  .map(([model, { output }]) => `${modelName(model)} ${amount(output)}`).join('、');
 
 /** 経過時間。1 秒ごとに clock() が書き直す。 */
 const elapsed = (since, after = '') => el('span', { class: 'time', 'data-since': since, 'data-after': after });
@@ -112,6 +110,7 @@ function progress(session) {
   }
   if (session.trail.length) {
     cell.append(trail(session));
+    if (!steps) cell.append(el('p', { class: 'guess', text: `${PHASE_NAME[session.phase]}（推定）` }));
     cell.append(el('p', { class: 'meta' },
       el('span', { text: `${steps ? '' : '工程の申告なし。'}直近は${PHASE_NAME[session.phase]}操作が中心（推定）、計${session.opCount}回` })));
   } else if (!steps) {
@@ -138,18 +137,12 @@ function now(session) {
   return el('td', { class: 'now', 'data-label': 'いま' }, cell);
 }
 
-function tokens({ usage }) {
-  const cell = el('div', { class: 'cell' });
-  if (usage.context === null) {
-    cell.append(el('p', { class: 'meta', text: 'まだありません' }));
-  } else {
-    cell.append(
-      el('p', {}, el('span', { class: 'meta', text: '出力 ' }), el('span', { class: 'figure', text: amount(usage.today.output) })),
-      el('p', {}, el('span', { class: 'meta', text: '文脈 ' }), el('span', { class: 'figure', text: amount(usage.context) })),
-    );
-  }
-  return el('td', { class: 'tokens', 'data-label': 'トークン（今日の出力、いまの文脈）' }, cell);
-}
+/** 右ぞろえの数の列。 */
+const numberCell = (label, value) => el('td', { class: 'num', 'data-label': label }, el('span', { class: 'figure', text: value === null ? '–' : amount(value) }));
+const tokens = ({ usage }) => [
+  numberCell('今日の出力', usage.context === null ? null : usage.today.output),
+  numberCell('文脈', usage.context),
+];
 
 const accountName = (id) => board.accounts.find((account) => account.id === id)?.name;
 
@@ -159,29 +152,42 @@ const clockTime = (time) => {
   return date.toDateString() === new Date().toDateString() ? at : `${date.getMonth() + 1}/${date.getDate()} ${at}`;
 };
 
-/** 残り枠の使用率。9 割を超えたら色を変える。 */
-function limitMeter({ name, used, resetsAt, reset }) {
-  const note = reset ? 'リセット済み' : resetsAt && used > 0 ? `${clockTime(resetsAt)} まで` : '';
-  return el('div', { class: Math.round(used) >= 90 ? 'limit tight' : 'limit' },
-    el('dt', { text: name }),
-    el('dd', {},
-      el('meter', { min: 0, max: 100, value: used, 'aria-label': `${name}の使用率` }),
-      el('span', { class: 'figure', text: `${Math.round(used)}%` }),
-      note && el('span', { class: 'meta', text: note })));
+/** 残り枠の使用率。棒、数、期限を決まった位置に置く。9 割を超えたら色を変える。 */
+function gauge(label, limit) {
+  const cell = el('td', { 'data-label': label });
+  if (!limit) {
+    cell.append(el('span', { class: 'meta', text: '–' }));
+    return cell;
+  }
+  const { used, resetsAt, reset } = limit;
+  cell.append(el('div', { class: Math.round(used) >= 90 ? 'gauge tight' : 'gauge' },
+    el('meter', { class: 'graph', min: 0, max: 100, value: used, 'aria-label': `${label}の使用率` }),
+    el('span', { class: 'figure', text: `${Math.round(used)}%` }),
+    el('span', { class: 'meta' }, ...(reset ? ['リセット済み'] : resetsAt && used > 0 ? [el('span', { class: 'visually-hidden', text: 'リセットは ' }), clockTime(resetsAt)] : []))));
+  return cell;
 }
 
-function accountLine({ service, name, plan, live, today, models, limits, error }) {
-  const pair = (term, value) => el('div', {}, el('dt', { text: term }), el('dd', { text: value }));
-  return el('div', { class: 'account' },
-    el('p', {}, el('b', { text: name === service ? service : `${service} ${name}` }),
-      el('span', { class: 'meta', text: [plan, live > 0 && `${live}セッション`].filter(Boolean).join('、') })),
-    el('dl', { class: 'limits' }, ...limits.map(limitMeter)),
-    (error || limits.length === 0) && el('p', { class: 'meta', text: error ?? '残り枠の記録はまだありません' }),
-    el('dl', {},
-      pair('今日の出力', amount(today.output)),
-      pair('新しい入力', amount(today.input)),
-      pair('キャッシュ読み', amount(today.cacheRead)),
-      modelList(models) && pair('出力の内訳', modelList(models))));
+const usedBy = (models, matches) => Object.entries(models).filter(([model]) => matches(model.toLowerCase()))
+  .reduce((sum, [, used]) => ({ output: sum.output + used.output, input: sum.input + used.input, cacheRead: sum.cacheRead + used.cacheRead }), { output: 0, input: 0, cacheRead: 0 });
+
+/** 1 つの枠を 1 行にする。枠の対象が一部のモデルなら、量もそのモデルの分だけを出す。 */
+function accountRows({ service, name, plan, live, today, models, limits, error, pools }) {
+  const row = (kind, first, target, note, cells, used, count) => el('tr', { class: kind },
+    el('th', { scope: 'row' }, el('div', { class: 'cell' },
+      el('span', { class: 'service' }, ...(first ? [el('b', { text: service }), ' ', plan && el('span', { class: 'meta', text: plan })].filter(Boolean) : [el('span', { class: 'visually-hidden', text: service })])),
+      el('span', { class: 'target', title: note }, el('span', { text: target }), ' ', note && el('span', { class: 'meta', text: note })))),
+    ...cells,
+    numberCell('新しい入力', used.input), numberCell('キャッシュ読み', used.cacheRead), numberCell('今日の出力', used.output),
+    el('td', { class: 'num', 'data-label': 'セッション' }, count > 0 && el('span', { class: 'figure', text: count })));
+  const targets = [...new Set([...pools, ...limits.map(({ pool }) => pool)])];
+  const of = (pool, window) => limits.find((limit) => limit.pool === pool && limit.window === window);
+  return [
+    ...targets.map((pool, i) => row(i ? 'pool' : 'pool first', i === 0, pool, i === 0 ? [error && '更新できず', name].filter(Boolean).join('、') || null : null,
+      [gauge('5時間枠', of(pool, 'short')), gauge('週の枠', of(pool, 'long'))],
+      pool === '全体' ? today : usedBy(models, (model) => pool.toLowerCase().split('/').some((word) => model.includes(word))), i === 0 ? live : 0)),
+    ...Object.entries(models).sort(([a], [b]) => a.localeCompare(b)).map(([model, used]) =>
+      row('model', false, modelName(model), null, [el('td'), el('td')], used, 0)),
+  ];
 }
 
 function what(session) {
@@ -199,7 +205,7 @@ function what(session) {
 function detail(session) {
   const { request, steps, recap, says, recentOps, link, usage } = session;
   const part = (name, ...children) => el('section', {}, el('h3', { text: name }), ...children);
-  const cell = el('td', { colspan: 4 }, el('div', { class: 'parts' },
+  const cell = el('td', { colspan: 5 }, el('div', { class: 'parts' },
     request && part('直近の依頼', el('p', { class: 'full', text: request.text }), el('p', { class: 'meta' }, elapsed(request.at, '前'))),
     steps && part('申告された工程',
       el('ol', { class: 'plan' }, ...steps.steps.map((step, i) => el('li', {
@@ -228,6 +234,7 @@ function detail(session) {
 }
 
 const drawn = new Map(); // sessionId ごとに、描いた時の内容と行
+let drawnAccounts = '';
 let replies = null;
 
 /** 1 セッション分の行。返答の欄は、書きかけを消さないため描き直さず、同じ要素を使い続ける。 */
@@ -243,7 +250,7 @@ function rowsOf(session) {
   const isOpen = opened.has(session.sessionId);
   const key = JSON.stringify([session, isOpen, board.accounts.map(({ id, name }) => [id, name])]);
   if (old?.key === key) return old.nodes;
-  const nodes = [el('tr', { class: `row ${session.state}` }, what(session), progress(session), now(session), tokens(session))];
+  const nodes = [el('tr', { class: `row ${session.state}` }, what(session), progress(session), now(session), ...tokens(session))];
   if (isOpen) nodes.push(detail(session));
   const scrolled = [...(old?.nodes[1]?.querySelectorAll('.full') ?? [])].map((part) => part.scrollTop);
   requestAnimationFrame(() => {
@@ -272,7 +279,11 @@ function render() {
   $('sample').hidden = !demo;
   $('notice').hidden = !(error || sessions.length === 0);
   table.hidden = !$('notice').hidden;
-  $('accounts').replaceChildren(...accounts.map(accountLine));
+  $('accounts').hidden = accounts.length === 0;
+  // 変わった時だけ作り直す。毎秒作り直すと、選んだ文字や読み上げの位置が外れる。
+  const accountKey = JSON.stringify(accounts);
+  if (accountKey !== drawnAccounts) $('account-rows').replaceChildren(...accounts.flatMap(accountRows));
+  drawnAccounts = accountKey;
   if (!$('notice').hidden) {
     $('notice-title').textContent = error ? '読み取りに失敗しました' : '開いているセッションはありません';
     $('notice-body').textContent = error
@@ -318,16 +329,20 @@ $('board').addEventListener('click', (event) => {
   render();
 });
 
-function setDense(dense) {
-  document.body.classList.toggle('dense', dense);
-  $('density').setAttribute('aria-pressed', String(dense));
+// 見え方の切り替え。選んだ方をブラウザが覚える。
+for (const name of ['dense', 'models']) {
+  const key = `session-board:${name}`;
+  const set = (on) => {
+    document.body.classList.toggle(name, on);
+    $(name).setAttribute('aria-pressed', String(on));
+  };
+  set(localStorage.getItem(key) === '1');
+  $(name).addEventListener('click', () => {
+    const on = !document.body.classList.contains(name);
+    localStorage.setItem(key, on ? '1' : '0');
+    set(on);
+  });
 }
-setDense(localStorage.getItem(DENSE_KEY) === '1');
-$('density').addEventListener('click', () => {
-  const dense = !document.body.classList.contains('dense');
-  localStorage.setItem(DENSE_KEY, dense ? '1' : '0');
-  setDense(dense);
-});
 
 const stream = new EventSource('/api/stream');
 stream.addEventListener('board', (event) => {
